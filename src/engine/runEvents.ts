@@ -18,6 +18,7 @@ export type RunEventKind =
   | 'tool.result'
   | 'validation.result'
   | 'retry'
+  | 'debate'
   | 'blocked'
   | 'summary.delta'
   | 'run.finished'

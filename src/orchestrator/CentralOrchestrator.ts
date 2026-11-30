@@ -1,3 +1,4 @@
+import { blockedByPlan, usePlanStore } from '@/store/planStore';
 import { useGameStore, setIntegrationResumeHandler } from '@/store/gameStore';
 import { Agent, AgentActivity, AgentRole, DeliverableType, SubTask, StreamEvent, Task } from '@/agents/AgentTypes';
 import { PlannerAgent } from './PlannerAgent';
@@ -30,7 +31,8 @@ import { runAgentLoop, type LoopResult, type LoopStatus } from '@/engine/AgentLo
 import { resolveTools } from '@/engine/tools';
 import { defaultBudget } from '@/engine/budget';
 import { explainLoopBlocker } from '@/engine/desktopCaps';
-import { modelAvailable } from '@/engine/model';
+import { modelAvailable, callModel } from '@/engine/model';
+import { debateFailures, formatDebate } from '@/engine/debate';
 import { generateCriteria, verifyCriteria, verdictOf, failureFeedback, type Criterion, type VerifyDeps } from '@/engine/criteria';
 import { registerRun, unregisterRun, setResumeHandler, discardInterruptedRun } from '@/engine/runControl';
 import { saveCheckpoint, loadCheckpoint, clearCheckpoint, type LoopCheckpoint } from '@/engine/runPersistence';
@@ -138,6 +140,10 @@ export class CentralOrchestrator {
   async handleUserRequest(request: string, history?: { role: 'user' | 'agent'; text: string }[]): Promise<void> {
     const store = useGameStore.getState();
     console.log('[AgentCorp] handleUserRequest received:', request);
+
+    // Plan limits (local preview): out of free runs, or on the desktop app without a paid plan.
+    if (blockedByPlan()) return;
+    usePlanStore.getState().recordRun();
 
     this.emit({
       type: 'log',
@@ -1047,6 +1053,11 @@ Example: ["Build user dashboard UI", "Write API endpoint tests", "Document onboa
       });
 
       if (verdict === 'passed' || result.status !== 'finished' || round >= MAX_QA_RETRIES) break;
+      const contested = await this.contestRejection(task, worker, results, content, `${task.id}_qa${round}_debate`);
+      if (contested) {
+        results = contested;
+        if (verdictOf(results) === 'passed') break;
+      }
       feedback = `QA checked your work and found problems:\n${failureFeedback(results)}\n\nFix these, re-run the relevant checks, then call finish again.`;
       checkpoint = { ...result.checkpoint, qaRound: round + 1 };
       emitRun(task.id, {
@@ -1067,6 +1078,34 @@ Example: ["Build user dashboard UI", "Write API endpoint tests", "Document onboa
       status: result.status,
       stopNote: result.stopReason ?? (result.status === 'failed' ? result.summary : ''),
     };
+  }
+
+  /**
+   * Let the worker contest QA's judged rejections before the work is sent back. Returns updated results when a
+   * debate happened (QA may have withdrawn some rejections), or null when there was nothing to contest.
+   */
+  private async contestRejection(task: Task, worker: Agent, results: CriterionResult[], content: string, stepId: string): Promise<CriterionResult[] | null> {
+    try {
+      const out = await debateFailures(results, content, task.title, (req) =>
+        callModel({ label: 'debate', system: req.system, prompt: req.prompt, maxTokens: req.maxTokens, temperature: 0.1 }),
+      );
+      if (out.turns.length === 0) return null;
+      const held = out.turns.filter((t) => t.outcome === 'upheld').length;
+      const conceded = out.turns.filter((t) => t.outcome === 'conceded').length;
+      emitRun(task.id, {
+        kind: 'debate',
+        agentId: worker.id,
+        status: conceded > 0 ? 'success' : 'running',
+        message: conceded > 0
+          ? `${worker.name} disputed ${out.turns.length - out.turns.filter((t) => t.outcome === 'accepted').length}; QA withdrew ${conceded}${held ? `, held ${held}` : ''}`
+          : `${worker.name} reviewed QA's objections${held ? '; QA held its ground' : ''}`,
+        detail: formatDebate(out.turns),
+        data: { stepId, turns: out.turns },
+      });
+      return out.changed ? (out.results as CriterionResult[]) : null;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -1148,6 +1187,10 @@ Example: ["Build user dashboard UI", "Write API endpoint tests", "Document onboa
     if (signal.aborted) throw new Error('cancelled');
     let results = await qa(content, `${task.id}_qa0`);
 
+    if (verdictOf(results) === 'needs_attention' && content && modelOk && !signal.aborted) {
+      const contested = await this.contestRejection(task, worker, results, content, `${task.id}_qa0_debate`);
+      if (contested) results = contested;
+    }
     if (verdictOf(results) === 'needs_attention' && content && modelOk && !signal.aborted) {
       emitRun(task.id, {
         kind: 'retry',

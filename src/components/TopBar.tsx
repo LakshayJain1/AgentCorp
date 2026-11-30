@@ -9,6 +9,7 @@ import { useMemo, useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useClerk } from '@clerk/nextjs';
 import ScrumMeeting from '@/components/ScrumMeeting';
+import { FREE_RUN_LIMIT, PLANS, usePlanStore } from '@/store/planStore';
 import { Play, Pause, Search, Command, X, UserPlus, Copy, Check, Send, Mail } from 'lucide-react';
 
 export default function TopBar() {
@@ -32,6 +33,9 @@ export default function TopBar() {
   const setClerkOrgId = useGameStore((s) => s.setClerkOrgId);
   const markInvitesSent = useGameStore((s) => s.markInvitesSent);
 
+  const plan = usePlanStore((s) => s.plan);
+  const runsUsed = usePlanStore((s) => s.runsUsed);
+  const openPricing = usePlanStore((s) => s.openPricing);
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
@@ -219,6 +223,17 @@ export default function TopBar() {
         )}
 
         <WorkspaceFolderButton />
+
+        {/* Plan / usage chip (local preview) */}
+        <button
+          onClick={() => openPricing('manual')}
+          title="Plans and pricing"
+          className="flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-semibold rounded-full glass-card text-navy/60 hover:text-navy transition-colors cursor-pointer"
+        >
+          {plan === 'free'
+            ? `${Math.max(0, FREE_RUN_LIMIT - runsUsed)}/${FREE_RUN_LIMIT} free runs`
+            : PLANS.find((p) => p.id === plan)?.name}
+        </button>
 
         {/* Invite button */}
         <div className="relative" ref={inviteRef}>

@@ -2,6 +2,7 @@
 
 import { useGameStore } from '@/store/gameStore';
 import RoleIcon from '@/components/RoleIcon';
+import { MessageText } from '@/components/MessageText';
 import { centralOrchestrator } from '@/orchestrator/CentralOrchestrator';
 import { aiService } from '@/ai/AIService';
 import RunSteps from '@/components/RunSteps';
@@ -387,7 +388,7 @@ export default function CenterPanel() {
 
                   {/* Bubble content */}
                   <div className={`rounded-2xl rounded-tl-md px-4 py-2.5 shadow-sm ${BUBBLE_BG}`}>
-                    <p className={`text-sm leading-relaxed font-medium ${BUBBLE_TEXT}`}>{msg.message}</p>
+                    <MessageText text={msg.message} className={`text-sm leading-relaxed font-medium ${BUBBLE_TEXT}`} />
                   </div>
                 </div>
               </motion.div>

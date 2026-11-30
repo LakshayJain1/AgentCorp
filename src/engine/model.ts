@@ -16,7 +16,7 @@ import { aiFetch } from '@/ai/transport';
  * 'loop' | 'criteria' | 'judge' | 'summary'.
  */
 
-export type ModelLabel = 'loop' | 'criteria' | 'judge' | 'summary';
+export type ModelLabel = 'loop' | 'criteria' | 'judge' | 'summary' | 'debate';
 
 export interface TestModelRequest {
   label: ModelLabel;

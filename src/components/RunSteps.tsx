@@ -6,6 +6,7 @@ import { useGameStore } from '@/store/gameStore';
 import { useRunStore, type RunEvent, type RunEventStatus } from '@/engine/runEvents';
 import { resumeInterruptedRun, discardInterruptedRun, cancelRun, useActiveRuns } from '@/engine/runControl';
 import RoleIcon from '@/components/RoleIcon';
+import { MessageText } from '@/components/MessageText';
 
 export interface StepView {
   key: string;
@@ -228,10 +229,8 @@ export default function RunSteps({ taskId }: { taskId: string }) {
 
           {(run.summary || run.summaryStreaming) && (
             <div className="px-3 py-2.5 border-t border-white/10" data-testid="run-summary">
-              <p className="text-sm leading-relaxed text-white/85 whitespace-pre-wrap break-words">
-                {run.summary}
-                {run.summaryStreaming && <span className="inline-block w-1.5 h-3.5 bg-white/50 ml-0.5 align-middle animate-pulse" />}
-              </p>
+              <MessageText text={run.summary ?? ''} className="text-sm leading-relaxed text-white/85" />
+              {run.summaryStreaming && <span className="inline-block w-1.5 h-3.5 bg-white/50 ml-0.5 align-middle animate-pulse" />}
             </div>
           )}
         </div>

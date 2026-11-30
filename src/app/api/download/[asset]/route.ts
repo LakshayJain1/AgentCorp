@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server';
+import { auth } from '@clerk/nextjs/server';
+import { userHasDesktopPlan } from '@/lib/billing';
 import { DOWNLOAD_ASSETS, RELEASES_REPO, pickAssetFromReleases, releasesPageUrl } from '@/lib/releases';
 
 /**
- * GET /api/download/windows  (or windows-portable)
+ * GET /api/download/windows  (or windows-portable). Requires the Desktop (BYOK) plan.
  *
  * Redirects to the installer attached to the newest published GitHub release
  * (pre-releases included).
@@ -13,10 +15,16 @@ import { DOWNLOAD_ASSETS, RELEASES_REPO, pickAssetFromReleases, releasesPageUrl 
  * The lookup is cached for 5 minutes, so GitHub's unauthenticated API limit is
  * not a concern for normal traffic.
  */
-export async function GET(_req: Request, { params }: { params: Promise<{ asset: string }> }) {
+export async function GET(req: Request, { params }: { params: Promise<{ asset: string }> }) {
   const { asset } = await params;
   const fileName = Object.prototype.hasOwnProperty.call(DOWNLOAD_ASSETS, asset) ? DOWNLOAD_ASSETS[asset] : null;
   if (!fileName) return NextResponse.json({ error: 'Unknown download' }, { status: 404 });
+
+  // The desktop app is a paid plan (Desktop BYOK): signed-out visitors sign in first, free and Pro users go back to
+  // the download page, which explains it.
+  const { userId } = await auth();
+  if (!userId) return NextResponse.redirect(new URL('/onboard', req.url), 302);
+  if (!(await userHasDesktopPlan(userId))) return NextResponse.redirect(new URL('/download?locked=1', req.url), 302);
 
   try {
     // The release LIST (not /releases/latest, which hides pre-releases such as 1.0.0-beta.N).

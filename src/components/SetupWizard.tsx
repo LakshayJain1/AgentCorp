@@ -9,6 +9,9 @@ import { useState, useEffect } from 'react';
 import EmailCodeLogin from '@/components/EmailCodeLogin';
 import { useRouter } from 'next/navigation';
 import { useAuthUser } from '@/hooks/useAuthUser';
+import { PricingTable } from '@clerk/nextjs';
+import PlanSync from '@/components/PlanSync';
+import { maxDevSpawns, usePlanStore } from '@/store/planStore';
 import {
   GitBranch, Play, Key, Sparkles, Server, Check, ArrowRight,
   ShieldCheck, ChevronRight, CreditCard, Users,
@@ -29,12 +32,6 @@ export default function SetupWizard() {
   const [companyProduct, setCompanyProduct] = useState('Autonomous Developer OS');
   const [devCount, setDevCount] = useState(1);
 
-  const [cardNumber, setCardNumber] = useState('');
-  const [cardName, setCardName] = useState('');
-  const [cardExpiry, setCardExpiry] = useState('');
-  const [cardCvv, setCardCvv] = useState('');
-  const [isPaying, setIsPaying] = useState(false);
-  const [paymentSuccess, setPaymentSuccess] = useState(false);
 
   const [ghConnected, setGhConnected] = useState(true);
   const [ghCommit, setGhCommit] = useState(true);
@@ -57,7 +54,9 @@ export default function SetupWizard() {
     'Waiting for operator onboarding directive...'
   ]);
 
-  const isFree = devCount === 1;
+  const plan = usePlanStore((st) => st.plan);
+  const isFree = devCount <= maxDevSpawns('free');
+  const paid = plan !== 'free';
   const totalPrice = isFree ? 0 : (devCount - 1) * 10;
 
   useEffect(() => {
@@ -146,16 +145,6 @@ export default function SetupWizard() {
       vConnected, vDeploy,
       sConnected, sBroadcast, isRestoring]);
 
-  const handlePaymentSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsPaying(true);
-    setTimeout(() => {
-      setIsPaying(false);
-      setPaymentSuccess(true);
-      setTimeout(() => setStep(4), 1000);
-    }, 2000);
-  };
-
   const handleLaunchSequence = async () => {
     setStep(5);
 
@@ -240,6 +229,7 @@ export default function SetupWizard() {
         {/* Page header — logo + step progress only, no nav links */}
         <div className="flex flex-col items-center gap-5 mb-10 shrink-0">
           <div className="flex items-center gap-2">
+            <PlanSync />
             <BrandLogo size={28} />
             <span className="font-semibold text-sm text-navy/70 font-display">AgentCorp</span>
           </div>
@@ -584,7 +574,7 @@ export default function SetupWizard() {
                   <CreditCard size={18} className="text-teal" /> Spawns Authorization
                 </h2>
                 <p className="text-xs text-navy/55 mt-0.5">
-                  {isFree ? '1 Developer Spawn is included in the Free Tier.' : `Complete secure pre-authorization of Enterprise Spawns ($${totalPrice}/mo).`}
+                  {isFree ? '1 Developer Spawn is included in the Free Tier.' : `Extra developer spawns need a paid plan. Pick one below.`}
                 </p>
               </div>
 
@@ -603,93 +593,7 @@ export default function SetupWizard() {
                     You can scale to Enterprise spawns anytime inside the workspace.
                   </div>
                 </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
-                  <div className="md:col-span-6 flex justify-center">
-                    <motion.div
-                      whileHover={{ scale: 1.03 }}
-                      className="w-full max-w-[260px] h-[160px] bg-gradient-to-br from-black via-teal/10 to-[#262626] border border-navy/10 rounded-2xl p-4 flex flex-col justify-between card-shadow relative overflow-hidden"
-                    >
-                      <div className="flex justify-between items-start z-10">
-                        <span className="text-[9px] font-semibold text-navy/40 tracking-wider uppercase">Spawns Card</span>
-                        <span className="text-sm font-bold italic text-navy/80">VISA</span>
-                      </div>
-                      <div className="flex justify-between items-center z-10">
-                        <div className="w-7 h-5 bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-400 rounded-sm border border-amber-500/20 shadow-sm" />
-                      </div>
-                      <div className="space-y-1.5 z-10">
-                        <div className="text-xs text-navy/70 tracking-widest truncate">
-                          {cardNumber || '••••  ••••  ••••  ••••'}
-                        </div>
-                        <div className="flex justify-between items-end">
-                          <div>
-                            <span className="text-[7px] text-navy/40 uppercase block leading-none mb-0.5">Cardholder</span>
-                            <span className="text-[8px] font-semibold text-navy uppercase tracking-wide block truncate max-w-[120px]">
-                              {cardName || `${companyName} CEO`}
-                            </span>
-                          </div>
-                          <div className="text-right">
-                            <span className="text-[7px] text-navy/40 uppercase block leading-none mb-0.5">Expiry</span>
-                            <span className="text-[8px] font-bold text-navy/80 block">{cardExpiry || '12/28'}</span>
-                          </div>
-                        </div>
-                      </div>
-                    </motion.div>
-                  </div>
-
-                  <div className="md:col-span-6 space-y-3">
-                    <div>
-                      <label className="block text-[8px] font-semibold text-navy/55 uppercase tracking-wider mb-1">Cardholder Name</label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="e.g. John Doe"
-                        value={cardName}
-                        onChange={(e) => setCardName(e.target.value)}
-                        className="w-full px-2.5 py-1.5 bg-white/[0.06] border border-navy/10 rounded-lg text-navy text-[10px] outline-none focus:border-white/25"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[8px] font-semibold text-navy/55 uppercase tracking-wider mb-1">Card Number</label>
-                      <input
-                        type="text"
-                        required
-                        maxLength={19}
-                        placeholder="4111 2222 3333 4444"
-                        value={cardNumber}
-                        onChange={(e) => setCardNumber(e.target.value)}
-                        className="w-full px-2.5 py-1.5 bg-white/[0.06] border border-navy/10 rounded-lg text-navy text-[10px] outline-none focus:border-white/25"
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-[8px] font-semibold text-navy/55 uppercase tracking-wider mb-1">Expiry</label>
-                        <input
-                          type="text"
-                          required
-                          maxLength={5}
-                          placeholder="MM/YY"
-                          value={cardExpiry}
-                          onChange={(e) => setCardExpiry(e.target.value)}
-                          className="w-full px-2.5 py-1.5 bg-white/[0.06] border border-navy/10 rounded-lg text-navy text-[10px] outline-none focus:border-white/25"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[8px] font-semibold text-navy/55 uppercase tracking-wider mb-1">CVV</label>
-                        <input
-                          type="password"
-                          required
-                          maxLength={3}
-                          placeholder="•••"
-                          value={cardCvv}
-                          onChange={(e) => setCardCvv(e.target.value)}
-                          className="w-full px-2.5 py-1.5 bg-white/[0.06] border border-navy/10 rounded-lg text-navy text-[10px] outline-none focus:border-white/25"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
+              ) : null}
 
               {isFree ? (
                 <div className="flex gap-4 pt-2">
@@ -701,26 +605,25 @@ export default function SetupWizard() {
                   </button>
                 </div>
               ) : (
-                <form onSubmit={handlePaymentSubmit} className="space-y-4">
+                <div className="space-y-4">
+                  {!paid && <PricingTable newSubscriptionRedirectUrl="/onboard" />}
+                  {paid && (
+                    <p className="text-xs text-green-400 text-center">Subscription active. Your extra developer spawns are unlocked.</p>
+                  )}
                   <div className="flex gap-4 pt-2">
                     <button type="button" onClick={() => setStep(2)} className="flex-1 py-2.5 rounded-xl bg-white/[0.06] border border-navy/10 text-navy/80 font-semibold text-xs hover:bg-white/[0.04] transition-colors cursor-pointer">
                       Back
                     </button>
                     <button
-                      type="submit"
-                      disabled={isPaying || paymentSuccess}
-                      className="flex-1 py-2.5 rounded-full bg-ocean-600 hover:bg-ocean-700 shadow-none text-white font-semibold text-xs transition-all flex items-center justify-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
+                      type="button"
+                      disabled={!paid}
+                      onClick={() => setStep(4)}
+                      className="flex-1 py-2.5 rounded-full bg-ocean-600 hover:bg-ocean-700 text-white font-semibold text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-default"
                     >
-                      {isPaying ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : paymentSuccess ? (
-                        <>Authorized <Check size={14} /></>
-                      ) : (
-                        <>Pay & Spawn ${totalPrice} <ArrowRight size={14} /></>
-                      )}
+                      Continue <ArrowRight size={14} />
                     </button>
                   </div>
-                </form>
+                </div>
               )}
             </motion.div>
           )}

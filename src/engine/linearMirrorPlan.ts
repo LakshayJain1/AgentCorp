@@ -96,6 +96,9 @@ export function planForEvent(ev: RunEvent, ctx: PlanContext): MirrorOp[] {
       return [{ type: 'comment', key: `${id}:qa:${ctx.seq}`, author, body: `${mark} ${clip(ev.message, 300)}${block(ev.detail, 1200)}` }];
     }
 
+    case 'debate':
+      return [{ type: 'comment', key: `${id}:debate:${ctx.seq}`, author: actor, body: `⚖️ ${clip(ev.message, 300)}${block(ev.detail, 1200)}` }];
+
     case 'retry':
       return [{ type: 'comment', key: `${id}:retry:${ctx.seq}`, author: actor, body: `🔁 ${clip(ev.message, 300)}${block(ev.detail, 600)}` }];
 

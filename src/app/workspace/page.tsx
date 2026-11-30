@@ -15,6 +15,8 @@ import { Users, MessageSquare, BarChart2 } from 'lucide-react';
 import { useAuthUser } from '@/hooks/useAuthUser';
 import { startEngine, stopEngine } from '@/engine/EngineRuntime';
 import { setRunStorageScope } from '@/engine/runPersistence';
+import PricingModal from '@/components/PricingModal';
+import PlanSync from '@/components/PlanSync';
 
 function WorkspacePageInner() {
   const router = useRouter();
@@ -118,6 +120,8 @@ function WorkspacePageInner() {
 
       <CredentialDialog />
       <LinearMirrorBridge />
+      <PlanSync />
+      <PricingModal />
     </div>
   );
 }

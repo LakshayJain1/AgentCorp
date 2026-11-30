@@ -136,6 +136,10 @@ Sizes: S ≤ 0.5 day, M ≈ 1-3 days, L ≈ 3-7 days. "Needs" = hard dependency.
 **Scope:** `QAAgent` re-runs the checks itself and evaluates each criterion with evidence (tool output, file diff). The LLM judge only scores criteria that cannot be checked mechanically. Replaces the "length + AI score ≥ 60" gate in `ValidatorAgent`.
 **Acceptance:** a deliverable with a failing test is rejected even if the text looks good; a correct deliverable passes with a per-criterion report shown in chat (B2).
 
+### C8 · Structured disagreement  `S`  (needs C7)  — first version built
+**Scope:** when QA rejects a *judged* criterion, the worker may dispute it with an argument that points at the deliverable; QA reconsiders only those criteria and either withdraws or holds. Mechanical failures (tests, typecheck, files) can never be argued away. Fail-safe: a bad or missing model reply leaves the rejection standing. The exchange is a `debate` run event shown in the steps and mirrored to Linear. Code: `src/engine/debate.ts`, wired in `CentralOrchestrator.contestRejection`.
+**Acceptance:** a wrongly rejected judged criterion can be overturned with visible reasoning; a failing check cannot; unit tests cover concede, hold, accept, garbage reply. **Later:** a human tie-break when QA holds (E3), tracking how often each side wins.
+
 ### D1 · Local run persistence (replaces the server-side D epic)  `M`  (needs B1)
 **Scope:** persist runs and events in IndexedDB (fallback: memory only if blocked). On reload or app restart, show interrupted runs as "Interrupted. Resume or discard". Resume restarts the loop from the last completed step using the saved summary and event log.
 **Acceptance:** kill the app mid-run, reopen, resume completes the task without redoing finished steps; storage is capped and old runs are pruned.

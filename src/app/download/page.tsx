@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import BrandLogo from '@/components/BrandLogo'
 import Link from 'next/link'
 import { motion } from 'framer-motion'
+import { PricingTable } from '@clerk/nextjs'
 import { Monitor, Apple, Laptop, ArrowRight, CheckCircle2, Download } from 'lucide-react'
 
 const SPRING = { type: 'spring', bounce: 0, duration: 0.55 } as const
@@ -48,10 +49,16 @@ function detectPlatform(): Platform {
 
 export default function DownloadPage() {
   const [platform, setPlatform] = useState<Platform>('unknown')
+  const [locked, setLocked] = useState(false)
 
   useEffect(() => {
     const detected = detectPlatform()
     const t = setTimeout(() => setPlatform(detected), 0)
+    return () => clearTimeout(t)
+  }, [])
+
+  useEffect(() => {
+    const t = setTimeout(() => setLocked(new URLSearchParams(window.location.search).has('locked')), 0)
     return () => clearTimeout(t)
   }, [])
 
@@ -91,6 +98,18 @@ export default function DownloadPage() {
             Run your autonomous AI workspace natively on your machine. Same features as the web app, installed locally.
           </p>
         </motion.div>
+
+        <p className="text-center text-xs text-navy/55 -mt-8 mb-10">
+          The desktop app is included with the Desktop (BYOK) plan.
+        </p>
+        {locked && (
+          <div className="max-w-3xl mx-auto mb-12 space-y-4">
+            <p className="text-center text-sm font-semibold text-navy">
+              Subscribe to the Desktop (BYOK) plan to unlock the download.
+            </p>
+            <PricingTable newSubscriptionRedirectUrl="/download" />
+          </div>
+        )}
 
         {/* Primary download (detected OS) */}
         {platform !== 'unknown' && (
