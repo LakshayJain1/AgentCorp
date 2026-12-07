@@ -38,6 +38,14 @@ import { registerRun, unregisterRun, setResumeHandler, discardInterruptedRun } f
 import { saveCheckpoint, loadCheckpoint, clearCheckpoint, type LoopCheckpoint } from '@/engine/runPersistence';
 import { detectExecutorEnv } from '@/execution/ToolExecutor';
 import { aiFetch } from '@/ai/transport';
+import { useBrandBrainStore, getBrandBrainSummary } from '@/store/brandBrainStore';
+import { requestApproval } from '@/engine/approvals';
+import { askUser } from '@/engine/questions';
+import { askFormAndRemember } from '@/engine/forms';
+import {
+  INTAKE_SYSTEM, PLAN_SYSTEM, buildIntakePrompt, buildPlanPrompt, parseIntake, parsePlan,
+  fallbackIntakeQuestions, fallbackPlan, planToItems, shouldCheckIntake, type PlanItem,
+} from '@/lib/intake';
 import { trimHistory } from '@/ai/history';
 import { buildTeamContext } from '@/ai/teamContext';
 import { searchWeb } from '@/engine/webSearch';
@@ -240,7 +248,7 @@ export class CentralOrchestrator {
         } else {
           // ── CHAT intent — agent replies conversationally ──────────────────
           const prompt = `${historyBlock}The user is talking directly to you. Respond in character as ${mentionedAgent.name} (${mentionedAgent.role}). Keep it conversational and concise.\n\nUser: ${messageText}`;
-          const aiReply = await aiService.askAgent(mentionedAgent.role, mentionedAgent.name, traits, prompt, buildTeamContext(useGameStore.getState()));
+          const aiReply = await aiService.askAgent(mentionedAgent.role, mentionedAgent.name, traits, prompt, buildTeamContext({ ...useGameStore.getState(), brandBrain: getBrandBrainSummary() }));
           const reply = aiReply.content || `Hey! I'm ${mentionedAgent.name}. How can I help?`;
           this.reportToolCalls(mentionedAgent.id, aiReply.toolCalls ?? []);
           store.sendMessage(mentionedAgent.id, mentionedAgent.id, reply);
@@ -260,6 +268,9 @@ export class CentralOrchestrator {
     }
     // ────────────────────────────────────────────────────────────────────────
 
+    // A first business idea starts a brainstorm (questionnaire, then a plan the user approves) instead of a single task.
+    if (await this.maybeRunIntake(request)) return;
+
     const intent = await classifyIntent(request, history);
     console.log('[AgentCorp] classified intent:', intent.type, intent.requiredKeys);
 
@@ -276,7 +287,7 @@ export class CentralOrchestrator {
           ? `\nRecent conversation:\n${recentTurns.map((m) => `${m.role === 'user' ? 'User' : 'Agent'}: ${m.text}`).join('\n')}\n`
           : '';
         const chatPrompt = `${historyBlock}The user just said: "${request}"\n\nRespond in character as ${ceo.name}, CEO. You have full context of the conversation above including any agent results. Be concise and conversational. If the user is referencing something an agent just found or did, engage with that content directly.`;
-        const aiReply = await aiService.askAgent('ceo', ceo.name, traits, chatPrompt, buildTeamContext(useGameStore.getState()));
+        const aiReply = await aiService.askAgent('ceo', ceo.name, traits, chatPrompt, buildTeamContext({ ...useGameStore.getState(), brandBrain: getBrandBrainSummary() }));
         const replyText = aiReply.content || intent.chatReply || `Hey! I'm Alex, your CEO. Tell me what you need built and I'll get the team on it.`;
         store.sendMessage(ceo.id, replyTarget, replyText);
         store.pushAgentActivity(ceo.id, {
@@ -442,6 +453,119 @@ export class CentralOrchestrator {
       if (last.status === 'completed' && last.brief!.index + 1 < last.brief!.plan.parts.length) {
         console.log('[AgentCorp] resuming team brief', id, 'from part', last.brief!.index + 1);
         this.continueTeamBrief(id);
+      }
+    }
+  }
+
+  // ── Brainstorm intake ─────────────────────────────────────────────────────
+  private intakeChecks = 0;
+  private intakeRunning = false;
+
+  /** Wait (briefly) for the brand brain to finish loading so we don't re-ask what is already known. */
+  private async brainReady(): Promise<boolean> {
+    for (let i = 0; i < 20; i++) {
+      const { orgId, status } = useBrandBrainStore.getState();
+      if (orgId && status !== 'loading') return true;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    return !!useBrandBrainStore.getState().orgId;
+  }
+
+  /**
+   * First message about a new business: record the idea, ask a short tailored questionnaire (saved to the
+   * brand brain), propose a plan, and start it once the user approves. Returns true if it handled the message.
+   */
+  private async maybeRunIntake(request: string): Promise<boolean> {
+    if (this.intakeRunning) return false;
+    if (!(await this.brainReady())) return false;
+    const brainState = useBrandBrainStore.getState();
+    if (brainState.readOnly || !shouldCheckIntake(brainState.brain, request, this.intakeChecks)) return false;
+    if (!(await modelAvailable())) return false;
+
+    this.intakeChecks++;
+    const intake = parseIntake(await callModel({
+      label: 'intake', system: INTAKE_SYSTEM, prompt: buildIntakePrompt(request, brainState.brain), temperature: 0.3, maxTokens: 900, tier: 'small',
+    }));
+    if (!intake?.isBusinessIdea) return false;
+
+    this.intakeRunning = true;
+    try {
+      await this.runIntake(request, intake.idea || request.slice(0, 300), intake.questions);
+    } catch (err) {
+      console.error('[AgentCorp] intake failed:', err);
+    } finally {
+      this.intakeRunning = false;
+    }
+    return true;
+  }
+
+  private async runIntake(request: string, idea: string, modelQuestions: ReturnType<typeof fallbackIntakeQuestions>): Promise<void> {
+    const store = useGameStore.getState();
+    const ceo = store.agents.find((a) => a.role === 'ceo');
+    const pm = store.agents.find((a) => a.role === 'pm');
+    const say = (text: string) => { if (ceo) useGameStore.getState().sendMessage(ceo.id, pm?.id ?? ceo.id, text); };
+    const taskId = `intake_${Date.now()}`;
+    const brain = useBrandBrainStore.getState();
+
+    // Remember the idea first, so nothing is lost if the user closes the questionnaire.
+    brain.apply([{ op: 'add', section: 'idea', text: idea, source: 'user' }]);
+    say(`Love it. Before the team digs in, I have a few quick questions so we build the right thing.`);
+
+    const questions = modelQuestions.length > 0 ? modelQuestions : fallbackIntakeQuestions(useBrandBrainStore.getState().brain);
+    const form = await askFormAndRemember({
+      taskId, agentId: ceo?.id, title: 'Let\u2019s shape your idea',
+      intro: 'Your answers are saved as the shared context every agent works from. Skip anything you are unsure about.',
+      questions,
+    });
+    if (!form) { say('No problem. Tell me whenever you want to pick this back up.'); return; }
+    say('Thanks, that helps a lot. Here is the plan I would propose.');
+
+    // Propose a plan, and re-plan with the user's feedback (twice at most) until they approve or step back.
+    let plan: PlanItem[] = [];
+    let feedback: string | undefined;
+    for (let round = 0; round < 3; round++) {
+      plan = parsePlan(await callModel({
+        label: 'plan', system: PLAN_SYSTEM, prompt: buildPlanPrompt(useBrandBrainStore.getState().brain, feedback), temperature: 0.4, maxTokens: 900,
+      }));
+      if (plan.length === 0) plan = fallbackPlan();
+
+      const decision = await requestApproval({
+        taskId, agentId: ceo?.id, key: `plan:${taskId}:${round}`, risk: 'plan',
+        title: 'Start with these tasks?',
+        detail: 'The team works through these in order and saves what it learns to your brand brain. You can stop any run.',
+        items: planToItems(plan),
+        approveLabel: 'Approve plan', denyLabel: 'Change something',
+      });
+      if (decision !== 'deny') break;
+      if (round === 2) { say('Understood. I will hold off until you tell me what to change.'); return; }
+
+      const answer = await askUser({ taskId, agentId: ceo?.id, question: 'What should change about the plan?', options: ['Fewer tasks', 'Different focus', 'Not now'] });
+      if (!answer || /^not now$/i.test(answer.trim())) { say('Okay, I will hold off. Just say when.'); return; }
+      feedback = answer;
+      useBrandBrainStore.getState().apply([{ op: 'add', section: 'constraints', text: `Plan feedback: ${answer.slice(0, 200)}`, source: 'user' }]);
+      say('Got it, adjusting the plan.');
+    }
+
+    say(`Approved. Kicking off ${plan.length} task${plan.length === 1 ? '' : 's'} now. I will keep what we learn in the brand brain.`);
+    void this.runPlan(plan, idea).catch((err) => console.error('[AgentCorp] plan run failed:', err));
+  }
+
+  /** Run an approved plan one task at a time, so each task can build on what the earlier ones saved to the brain. */
+  private async runPlan(plan: PlanItem[], idea: string): Promise<void> {
+    for (const item of plan) {
+      const cls = PART_CLASSIFICATION[item.role] ?? PART_CLASSIFICATION.researcher;
+      const description =
+        `Business: ${idea}\n\nWhat the team already knows:\n${getBrandBrainSummary()}\n\n` +
+        `Your task: ${item.description}\n\n` +
+        `Write it as a standalone document with a clear heading, specific to this business. Save durable facts you establish (competitors, audience, voice) to the brand brain.`;
+      useGameStore.getState().addTaskWithTitle(item.title, undefined, description, { agentRole: cls.agentRole, deliverableType: cls.deliverableType, deliverableLang: cls.deliverableLang });
+      const task = [...useGameStore.getState().tasks].reverse().find((t) => t.title === item.title);
+      if (!task) continue;
+      if (item.role === 'researcher') useGameStore.getState().updateTask(task.id, { searchQuery: `${item.title} ${idea}`.slice(0, 200) });
+      try {
+        await this.executeDirectTask(task);
+      } catch (err) {
+        console.error('[AgentCorp] plan task failed:', item.title, err);
       }
     }
   }

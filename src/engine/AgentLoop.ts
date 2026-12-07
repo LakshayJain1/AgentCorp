@@ -4,6 +4,7 @@ import { extractJsonObject } from './json';
 import { BudgetTracker, describeStop, type RunBudget } from './budget';
 import { describeTools, normalizeArgs, FINISH_TOOL_NAME, type AgentTool } from './tools';
 import { emitRun } from './runBridge';
+import { getBrandBrainSummary } from '@/store/brandBrainStore';
 import type { RunBudgetSnapshot } from './runEvents';
 import type { LoopCheckpoint } from './runPersistence';
 
@@ -71,6 +72,16 @@ function argSummary(args: Record<string, string>): string {
   return s.length > 80 ? `${s.slice(0, 77)}…` : s;
 }
 
+function brainBlock(): string[] {
+  const summary = getBrandBrainSummary();
+  if (!summary) return [];
+  return [
+    'What the team already knows about this business (the shared brand brain). Use it; do not ask the user for what is listed here. Items marked "agent finding" are unconfirmed.',
+    summary,
+    '',
+  ];
+}
+
 function buildSystem(p: LoopParams): string {
   return [
     `You are ${p.agentName}, ${p.persona}. You are working autonomously on ONE task, using tools. A person will read your final summary, so be accurate and honest.`,
@@ -81,6 +92,7 @@ function buildSystem(p: LoopParams): string {
     'Tools you can use:',
     describeTools(p.tools),
     '',
+    ...brainBlock(),
     'Rules:',
     '- Look before you change anything: list_files, read_file, search_files (when available).',
     '- Change files with write_file, always giving the COMPLETE new file content.',
@@ -92,7 +104,8 @@ function buildSystem(p: LoopParams): string {
     '- If a requirement is impossible or contradictory (for example a test that asserts something false, so passing it would make correct code wrong), do NOT work around it. Stop, leave the code correct, and call finish explaining exactly what is wrong and what you would need.',
     '- Your finish summary must say plainly what is done, what is NOT done, and any check that still fails. Never describe unfinished or failing work as complete.',
     '- If a tool returns an error, change your approach. Do not repeat the same failing call.',
-    '- If the task is ambiguous in a way you cannot settle yourself, you may use ask_user (when available) with ONE clear question. Do not ask about things you can find out by looking.',
+    '- Record durable business facts you establish (competitors found, audience, brand voice) with brand_brain_update (when available).',
+    '- If the task is ambiguous in a way you cannot settle yourself, you may use ask_user (when available) with ONE clear question, or ask_user_form when several things are unknown at once. Do not ask about things you can find out by looking.',
     `- When the task is complete, or you cannot make further progress, call ${FINISH_TOOL_NAME} with an honest summary (what you did, which files, what is not done).`,
     '- Output the JSON object only: no prose, no markdown fences.',
   ].join('\n');
@@ -259,7 +272,7 @@ export async function runAgentLoop(p: LoopParams): Promise<LoopResult> {
     if (tool.blocking) {
       emitRun(p.taskId, {
         kind: 'blocked', agentId: p.agentId, status: 'running',
-        message: tool.name === 'ask_user' ? 'Waiting for your answer' : `Waiting for your approval: ${label}`,
+        message: (tool.name === 'ask_user' || tool.name === 'ask_user_form') ? 'Waiting for your answer' : `Waiting for your approval: ${label}`,
         data: { stepId },
       });
     }

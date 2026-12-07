@@ -2,10 +2,14 @@ import { detectExecutorEnv } from '@/execution/ToolExecutor';
 import { toolRegistry } from '@/runtime/ToolRegistry';
 import { requestApproval } from './approvals';
 import { askUser } from './questions';
+import { askFormAndRemember } from './forms';
+import { parseFormQuestions } from '@/lib/questionnaire';
 import { getDesktopCaps, type DesktopFeature } from './desktopCaps';
 import { evaluate, formatNumber } from '@/lib/calc';
 import { formatResultsForModel } from '@/lib/search';
 import { searchWeb } from './webSearch';
+import { useBrandBrainStore } from '@/store/brandBrainStore';
+import { BRAIN_SECTIONS, SECTION_LABELS, isBrainEmpty, isBrainSection, summarizeBrain } from '@/lib/brandBrain';
 
 /**
  * Typed tools for the agent loop (C0a/C1).
@@ -257,6 +261,12 @@ const calculate: AgentTool = {
   },
 };
 
+/** The user-visible content of a connector action: the message text, or the issue title and body. */
+function previewArgs(a: Record<string, string>): string {
+  const body = a.text ?? [a.title, a.description].filter(Boolean).join('\n\n');
+  return body || JSON.stringify(a, null, 2);
+}
+
 /** Connector actions leave the sandbox, so each call needs the user's OK (or a standing "always allow"). */
 function externalTool(name: string, description: string, params: Record<string, ToolParam>, summarize: (a: Record<string, string>) => string): AgentTool {
   return {
@@ -267,7 +277,9 @@ function externalTool(name: string, description: string, params: Record<string, 
         agentId: ctx.agentId,
         key: `external:${name}`,
         title: `Allow this agent to ${summarize(args)}?`,
-        detail: JSON.stringify(args, null, 2),
+        detail: '',
+        // Show exactly what will be sent, not a JSON dump of the arguments.
+        preview: previewArgs(args),
         risk: 'external',
       }, ctx.signal);
       if (decision === 'deny') return fail('the user denied this action');
@@ -311,6 +323,81 @@ const askUserTool: AgentTool = {
   },
 };
 
+const askUserFormTool: AgentTool = {
+  name: 'ask_user_form',
+  description:
+    'Show the person a short questionnaire (2-6 questions in one pop-up) and wait. Use it to build context about their business or project when SEVERAL things are unknown at once; ' +
+    'use ask_user for a single question. Check brand_brain_read first and never ask what is already known. Answers are saved to the brand brain automatically.',
+  tier: 'web', risk: 'read', blocking: true,
+  params: {
+    title: { description: 'Short heading for the pop-up, e.g. "A few questions about your customers"', required: true },
+    questions: {
+      description:
+        `JSON array of 2-6 objects: {"prompt": "...", "kind": "single"|"multi"|"text", "options": ["a","b"] (for single/multi, 2-7 choices), ` +
+        `"section": one of ${BRAIN_SECTIONS.join('|')} (where to save the answer), "label": optional short prefix for the saved fact}`,
+      required: true,
+    },
+  },
+  async run({ title, questions }, ctx) {
+    const qs = parseFormQuestions(questions);
+    if (qs.length < 1) return fail('questions must be a JSON array of objects with a "prompt"');
+    const out = await askFormAndRemember({ taskId: ctx.taskId, agentId: ctx.agentId, title: (title ?? '').trim().slice(0, 100) || 'A few questions', questions: qs }, ctx.signal);
+    if (!out) return fail('the questionnaire was cancelled before the user answered');
+    return { ok: true, output: `The user answered (saved to the brand brain):
+${out.text}` };
+  },
+};
+
+const brandBrainRead: AgentTool = {
+  name: 'brand_brain_read',
+  description:
+    'Read the shared brand brain: what the team knows about this business (idea, audience, positioning, competitors, tone, goals, constraints) ' +
+    'and what is still unknown. Check it BEFORE asking the user anything or starting research, so you do not ask for or redo what is already known.',
+  tier: 'web', risk: 'read',
+  params: {},
+  async run() {
+    const { brain } = useBrandBrainStore.getState();
+    if (isBrainEmpty(brain)) return { ok: true, output: 'The brand brain is empty: nothing is known about the business yet.' };
+    const facts = BRAIN_SECTIONS.flatMap((s) => brain.sections[s].map((f) => `[${f.id}] ${SECTION_LABELS[s]}: ${f.text} (${f.source === 'user' ? 'user said' : 'agent finding'})`));
+    const open = brain.openQuestions.map((q) => `[${q.id}] open question: ${q.text}`);
+    return { ok: true, output: clip([summarizeBrain(brain, 3000), '', 'Ids (for brand_brain_update remove):', ...facts, ...open].join('\n')) };
+  },
+};
+
+const brandBrainUpdate: AgentTool = {
+  name: 'brand_brain_update',
+  description:
+    'Record ONE durable fact about the business in the shared brand brain so every agent can use it later. Only store things that are true and reusable ' +
+    '(a researched competitor, a confirmed audience, the brand voice), never task progress. Facts you researched are saved as agent findings; the user confirms them later. ' +
+    'Use action=ask to note something still unknown, and action=remove with an id to delete a wrong fact.',
+  tier: 'web', risk: 'write',
+  params: {
+    action: { description: 'add (default), ask, or remove' },
+    section: { description: `For add: one of ${BRAIN_SECTIONS.join(', ')}` },
+    text: { description: 'The fact (one short sentence, under 300 chars) or, for ask, the open question' },
+    id: { description: 'For remove: the fact id shown by brand_brain_read' },
+  },
+  async run({ action, section, text, id }, ctx) {
+    const act = (action ?? 'add').trim().toLowerCase();
+    const store = useBrandBrainStore.getState();
+    if (act === 'remove') {
+      if (!id) return fail('remove needs an id from brand_brain_read');
+      const r = store.apply([{ op: 'remove', id: id.trim() }]);
+      return r.changed ? { ok: true, output: r.notes.join('; ') } : fail(r.notes.join('; '));
+    }
+    if (act === 'ask') {
+      if (!text) return fail('ask needs text');
+      const r = store.apply([{ op: 'ask', text }]);
+      return { ok: true, output: r.notes.join('; ') };
+    }
+    if (act !== 'add') return fail('action must be add, ask or remove');
+    if (!isBrainSection(section)) return fail(`section must be one of: ${BRAIN_SECTIONS.join(', ')}`);
+    if (!text) return fail('add needs text');
+    const r = store.apply([{ op: 'add', section, text, source: 'agent', by: ctx.agentId }]);
+    return { ok: true, output: r.notes.join('; ') };
+  },
+};
+
 export const FINISH_TOOL_NAME = 'finish';
 const finish: AgentTool = {
   name: FINISH_TOOL_NAME,
@@ -324,7 +411,7 @@ const finish: AgentTool = {
 
 export const ALL_TOOLS: AgentTool[] = [
   listFiles, readFile, writeFile, searchFiles, runCheck, runCommand,
-  webFetch, webSearchTool, calculate, slackPost, linearCreate, askUserTool,
+  webFetch, webSearchTool, calculate, slackPost, linearCreate, askUserTool, askUserFormTool, brandBrainRead, brandBrainUpdate,
   finish,
 ];
 

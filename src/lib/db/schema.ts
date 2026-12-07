@@ -101,6 +101,19 @@ export const orgSnapshots = pgTable(
   (t) => [index('org_snapshots_clerk_org_idx').on(t.clerkOrgId)],
 );
 
+/**
+ * Brand brain: the durable, shared understanding of one business, keyed by the
+ * same org id as org_snapshots. `ownerSub` is bound on first write; only the
+ * owner can write, while members/invitees (canViewOrg) can read.
+ */
+export const brandBrains = pgTable('brand_brains', {
+  orgId: text('org_id').primaryKey(),
+  ownerSub: text('owner_sub').notNull(),
+  brain: jsonb('brain').notNull(),
+  rev: integer('rev').notNull().default(0),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export type Workspace = typeof workspaces.$inferSelect;
 export type UserIntegration = typeof userIntegrations.$inferSelect;
 export type OAuthState = typeof oauthStates.$inferSelect;

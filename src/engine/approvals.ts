@@ -17,7 +17,15 @@ export interface ApprovalRequest {
   key: string;
   title: string;
   detail: string;
-  risk: 'external' | 'exec' | 'write';
+  /** 'plan' = the team's proposed set of tasks; 'spend' = anything that costs the user money. */
+  risk: 'external' | 'exec' | 'write' | 'plan' | 'spend';
+  /** Exactly what will happen (the message to post, the issue body), shown verbatim before the user decides. */
+  preview?: string;
+  /** For plans: the steps being proposed, one per line. */
+  items?: string[];
+  /** Override the button wording, e.g. "Approve plan" / "Change something". */
+  approveLabel?: string;
+  denyLabel?: string;
   createdAt: number;
 }
 
@@ -58,7 +66,8 @@ export const useApprovalStore = create<ApprovalState>((set, get) => ({
       const stored = loadAlways();
       if (stored.size > 0) set({ always: stored });
     }
-    if (get().always.has(req.key)) return Promise.resolve('allow_once');
+    // A plan or a spend is a fresh decision every time: "always allow" never applies to them.
+    if (req.risk !== 'plan' && req.risk !== 'spend' && get().always.has(req.key)) return Promise.resolve('allow_once');
 
     return new Promise<ApprovalDecision>((resolve) => {
       const id = `appr_${Date.now().toString(36)}_${++seq}`;
@@ -72,7 +81,7 @@ export const useApprovalStore = create<ApprovalState>((set, get) => ({
   decide: (id, decision) => {
     const item = get().pending.find((p) => p.id === id);
     if (!item) return;
-    if (decision === 'allow_always') {
+    if (decision === 'allow_always' && item.risk !== 'plan' && item.risk !== 'spend') {
       const always = new Set(get().always);
       always.add(item.key);
       saveAlways(always);

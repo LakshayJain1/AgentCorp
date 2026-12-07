@@ -11,6 +11,7 @@ import WorkspaceViewer from '@/components/WorkspaceViewer';
 import { useEffect, useState, Suspense } from 'react';
 import { useGameStore } from '@/store/gameStore';
 import { useOrgBroadcast } from '@/hooks/useOrgBroadcast';
+import { useBrandBrainSync } from '@/hooks/useBrandBrainSync';
 import { Users, MessageSquare, BarChart2 } from 'lucide-react';
 import { useAuthUser } from '@/hooks/useAuthUser';
 import { startEngine, stopEngine } from '@/engine/EngineRuntime';
@@ -32,6 +33,7 @@ function WorkspacePageInner() {
 
   // Always broadcast when the workspace is initialized (no-op if not)
   useOrgBroadcast();
+  useBrandBrainSync();
 
   useEffect(() => {
     const unsub = useGameStore.persist.onFinishHydration(() => setHydrated(true));

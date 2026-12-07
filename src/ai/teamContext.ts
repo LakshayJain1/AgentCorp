@@ -19,6 +19,8 @@ interface TaskLike {
   status: string;
 }
 export interface TeamState {
+  /** Compact brand brain summary (what the team knows about the business), if any. */
+  brandBrain?: string;
   companyName?: string;
   companyProduct?: string;
   agents: AgentLike[];
@@ -50,6 +52,8 @@ export function buildTeamContext(state: TeamState): Record<string, string> {
     'Working now': busy.length ? busy.map((a) => a.name).join(', ') : 'nobody, everyone is idle',
     'Tasks': `${active.length} open, ${done} completed, ${failed} failed${active.length ? `. Open: ${active.slice(0, 5).map((t) => `"${short(t.title)}" (${t.status})`).join('; ')}${active.length > 5 ? `; +${active.length - 5} more` : ''}` : ''}`,
   };
+
+  if (state.brandBrain) out['What we know about the business'] = state.brandBrain;
 
   const sim = state.simulation;
   if (sim && (typeof sim.morale === 'number' || typeof sim.efficiency === 'number')) {
